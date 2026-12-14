@@ -11,16 +11,16 @@ import plotly.graph_objects as go
 import streamlit as st
 from packaging.version import Version
 
-import network_forensics as nf
+from modules.network import network_forensics as nf
 
 SOURCE_SIM = "Data simulasi (sintetis)"
 SOURCE_UPLOAD = "Unggah log CSV/Excel"
 
-NORMAL_COLOR = "#9b86bd"
+NORMAL_COLOR = "#567D46"
 ANOMALY_COLOR = "#d6455d"
 ROW_COLORS = {"Tinggi": "#fde2e4", "Sedang": "#fff3d6"}
 SORT_OPTIONS = ["Terbaru dulu", "Terlama dulu", "Skor anomali tertinggi"]
-FONT = dict(family="DM Sans, sans-serif", color="#40334f")
+FONT = dict(family="DM Sans, sans-serif", color="#294B36")
 
 _NEW_WIDTH_API = Version(st.__version__) >= Version("1.50.0")
 
@@ -114,6 +114,14 @@ def _execute_scan(cfg: dict, add_notification) -> bool:
         st.error(f"Terjadi kesalahan saat memproses log ({type(exc).__name__}): {exc}")
         return False
 
+    try:
+        import json
+        from database.persistence import context, audit
+        client,user=context()
+        client.table('network_scan_history').insert(dict(actor_id=str(user['user_id']),source=source_key,source_label=label,summary=json.loads(json.dumps(result.summary,default=str)),configuration=json.loads(json.dumps(cfg,default=str)),result_data={'logs':json.loads(result.logs.to_json(orient='records',date_format='iso'))})).execute()
+        audit('network_scan','success','Pemindaian jaringan')
+    except Exception:
+        st.warning('Hasil tersedia dalam sesi, tetapi riwayat permanen gagal disimpan.')
     count = st.session_state.get("network_scan_count", 0) + 1
     st.session_state.update(
         network_scan=result, network_scan_count=count, network_scan_label=label,
@@ -313,7 +321,7 @@ def _filters(result: nf.ScanResult) -> pd.DataFrame:
 def _style_layout(fig: go.Figure, height: int = 380) -> go.Figure:
     fig.update_layout(
         template="plotly_white", height=height, font=FONT,
-        paper_bgcolor="rgba(255,255,255,0)", plot_bgcolor="rgba(255,255,255,0.72)",
+        paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF",
         margin=dict(l=15, r=15, t=30, b=15), legend_title_text="",
     )
     return fig
@@ -343,7 +351,7 @@ def _tab_visual(result: nf.ScanResult, f: pd.DataFrame) -> None:
         fig.add_hrect(y0=0, y1=p["op_start"], fillcolor=ANOMALY_COLOR, opacity=0.07, line_width=0)
     if p["op_end"] < 24:
         fig.add_hrect(y0=p["op_end"], y1=24, fillcolor=ANOMALY_COLOR, opacity=0.07, line_width=0)
-    fig.update_yaxes(range=[0, 24], dtick=4, title="Jam akses", gridcolor="#eee7f8")
+    fig.update_yaxes(range=[0, 24], dtick=4, title="Jam akses", gridcolor="#DDE9D5")
     fig.update_xaxes(showgrid=False, title="")
     _show_chart(_style_layout(fig, 400))
 
@@ -367,7 +375,7 @@ def _tab_visual(result: nf.ScanResult, f: pd.DataFrame) -> None:
         if p["op_end"] < 24:
             bar.add_vrect(x0=p["op_end"] - 0.5, x1=23.5, fillcolor=ANOMALY_COLOR, opacity=0.07, line_width=0)
         bar.update_xaxes(title="Jam (0-23)", dtick=2)
-        bar.update_yaxes(title="Jumlah aktivitas", gridcolor="#eee7f8")
+        bar.update_yaxes(title="Jumlah aktivitas", gridcolor="#DDE9D5")
         _show_chart(_style_layout(bar, 330))
     with c2:
         st.markdown("##### IP dengan anomali terbanyak")
@@ -378,7 +386,7 @@ def _tab_visual(result: nf.ScanResult, f: pd.DataFrame) -> None:
             top = an.groupby("IP_Address").size().nlargest(10).sort_values()
             ipfig = go.Figure(go.Bar(x=top.values, y=top.index, orientation="h",
                                      marker_color=ANOMALY_COLOR, text=top.values, textposition="outside"))
-            ipfig.update_xaxes(title="Jumlah anomali", gridcolor="#eee7f8")
+            ipfig.update_xaxes(title="Jumlah anomali", gridcolor="#DDE9D5")
             _show_chart(_style_layout(ipfig, 330))
 
 
@@ -394,6 +402,13 @@ def _tab_explain(result: nf.ScanResult, f: pd.DataFrame) -> None:
         "suatu pola, penjelasan di bawah memperlihatkan **fitur mana yang paling membuat** aktivitas itu tampak jarang."
     )
     an = f[f["Is_Anomaly"]].sort_values("Skor_Anomali", ascending=False)
+    st.markdown("##### Aktivitas prioritas untuk ditinjau")
+    review = f[f["Prioritas"].isin(["Tinggi", "Sedang"])].copy()
+    review["Ditandai IF"] = np.where(review["Is_Anomaly"], "Ya", "Tidak")
+    review["Urutan"] = review["Prioritas"].map({"Tinggi": 0, "Sedang": 1})
+    review = review.sort_values(["Urutan", "Skor_Anomali"], ascending=[True, False])
+    st.caption(f"{len(review)} aktivitas prioritas tinggi/sedang pada filter aktif; termasuk yang tidak ditandai IF. Prioritas bukan bukti serangan.")
+    _show_table(review[["No", "Timestamp", "IP_Address", "User_Action", "Prioritas", "Ditandai IF", "Indikator"]], hide_index=True, height=240)
     if an.empty:
         st.info("Tidak ada anomali pada data yang sedang ditampilkan. Longgarkan filter atau naikkan sensitivitas.")
         return
@@ -408,7 +423,7 @@ def _tab_explain(result: nf.ScanResult, f: pd.DataFrame) -> None:
             x=mean_share.values, y=mean_share.index, orientation="h", marker_color=NORMAL_COLOR,
             text=[f"{v:.0f}%" for v in mean_share.values], textposition="outside",
         ))
-        fig.update_xaxes(title="Rata-rata kontribusi relatif pada anomali (%)", gridcolor="#eee7f8", range=[0, max(100, mean_share.max() + 10)])
+        fig.update_xaxes(title="Rata-rata kontribusi relatif pada anomali (%)", gridcolor="#DDE9D5", range=[0, max(100, mean_share.max() + 10)])
         _show_chart(_style_layout(fig, 320))
     with c2:
         st.markdown("##### Anomali menurut indikator aturan")
@@ -453,9 +468,17 @@ def _tab_explain(result: nf.ScanResult, f: pd.DataFrame) -> None:
         for bullet in _reason_bullets(row["Alasan"]):
             st.markdown(f"- {bullet}")
         st.caption(f"Indikator aturan: {row['Indikator']}")
+        st.markdown("**Tindak lanjut yang disarankan:**")
+        if row["Flag_Luar_Jam"]:
+            st.write("• Konfirmasi izin lembur atau jadwal akses dengan pengguna.")
+        if row["Flag_IP_Tidak_Biasa"]:
+            st.write("• Verifikasi IP dan perangkat melalui pengelola jaringan.")
+        if row["Flag_Gagal_Beruntun"]:
+            st.write("• Tinjau riwayat autentikasi dan konfirmasi aktivitas akun.")
+        st.write("• Cocokkan aktivitas dengan audit akses; jangan menyimpulkan serangan hanya dari skor.")
         facts = pd.DataFrame({
             "Rincian": ["Waktu", "Pengguna", "IP", "Aktivitas", "File", "Status",
-                        "Aktivitas dari IP ini di log", "Kegagalan IP ini (±30 mnt)"],
+                        "Aktivitas dari IP ini di log", f"Kegagalan IP ini (±{result.params['burst_window_min']} mnt)"],
             "Nilai": [f"{row['Timestamp']:%Y-%m-%d %H:%M:%S}", row["Pengguna"], row["IP_Address"], row["User_Action"],
                       row["File_Accessed"], "Berhasil" if row["Status"] == "Success" else "Gagal",
                       str(int(row["IP_Count"])), str(int(row["Gagal_Sekitar"]))],
@@ -465,7 +488,7 @@ def _tab_explain(result: nf.ScanResult, f: pd.DataFrame) -> None:
         shares = (result.contributions.loc[chosen] * 100).sort_values()
         fig = go.Figure(go.Bar(x=shares.values, y=shares.index, orientation="h", marker_color=ANOMALY_COLOR,
                                text=[f"{v:.0f}%" for v in shares.values], textposition="outside"))
-        fig.update_xaxes(title="Kontribusi relatif (%)", range=[0, 110], gridcolor="#eee7f8")
+        fig.update_xaxes(title="Kontribusi relatif (%)", range=[0, 110], gridcolor="#DDE9D5")
         _show_chart(_style_layout(fig, 300))
         st.caption("Kontribusi dihitung dengan mengganti satu kelompok fitur ke nilai tipikal (median; "
                    "modus untuk jenis aktivitas) lalu melihat seberapa turun skor anomalinya.")
@@ -556,12 +579,12 @@ def _tab_method(result: nf.ScanResult) -> None:
 - Pada log nyata tidak ada kunci jawaban, jadi akurasi tidak bisa diukur seperti pada simulasi.
 """
     )
-    ev = nf.evaluate_against_simulation(result.logs)
+    ev = nf.evaluate_against_simulation(result.logs) if p["source"] == "simulation" else None
     if ev is not None:
         st.markdown("##### Evaluasi pada data simulasi")
         st.warning(
             "Angka ini hanya bisa dihitung karena kita yang menyuntikkan skenario anomali ke data sintetis. "
-            "Angka ini **tidak** menjamin kinerja pada log jaringan sungguhan."
+            "Model dilatih dan dievaluasi pada log simulasi yang sama (evaluasi in-sample). Angka ini **tidak** menjamin kinerja pada log jaringan sungguhan."
         )
         names = {"isolation_forest": "Isolation Forest saja",
                  "aturan_2_indikator": "Aturan (≥2 indikator)",
@@ -570,7 +593,7 @@ def _tab_method(result: nf.ScanResult) -> None:
         for key, name in names.items():
             m = ev[key]
             rows.append({"Metode": name, "Benar ditandai": m["tp"], "Salah tandai": m["fp"], "Terlewat": m["fn"],
-                         "Presisi": f"{m['precision']:.0%}", "Recall": f"{m['recall']:.0%}"})
+                         "Presisi": f"{m['precision']:.0%}", "Recall": f"{m['recall']:.0%}", "F1-score": f"{m['f1']:.0%}", "Benar normal": m["tn"]})
         _show_table(pd.DataFrame(rows), hide_index=True)
         sk = ev["per_skenario"].rename(columns={
             "Sim_Skenario": "Skenario simulasi", "jumlah": "Jumlah aktivitas",
@@ -594,6 +617,7 @@ def _tab_method(result: nf.ScanResult) -> None:
 # ---------------------------------------------------------------------------
 def render_network_page(add_notification) -> None:
     st.header("Network Log Forensics & Audit")
+    st.caption("Analisis retrospektif • Bukan pemantauan jaringan real-time")
     st.write(
         "Prototype ini menerapkan **Isolation Forest** dan indikator aturan pada log akses untuk menandai "
         "aktivitas yang layak diperiksa: akses di luar jam operasional, IP tidak biasa, dan kegagalan login beruntun."

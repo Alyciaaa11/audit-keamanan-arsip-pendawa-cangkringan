@@ -422,6 +422,8 @@ def analyze_logs(
         raise LogValidationError("Ambang gagal beruntun minimal 2.")
 
     df, notes = normalise_log_frame(raw)
+    if source != "simulation":
+        df = df.drop(columns=[c for c in df.columns if c.startswith("Sim_")])
     if len(df) < 50:
         raise LogValidationError("Minimal 50 baris log diperlukan agar Isolation Forest bermakna.")
     nets = parse_networks(trusted_networks)
@@ -590,7 +592,8 @@ def evaluate_against_simulation(logs: pd.DataFrame) -> dict | None:
         fp = int((pred & ~truth).sum())
         fn = int((~pred & truth).sum())
         return {
-            "tp": tp, "fp": fp, "fn": fn,
+            "tp": tp, "fp": fp, "fn": fn, "tn": int((~pred & ~truth).sum()),
+            "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else float("nan"),
             "precision": tp / (tp + fp) if tp + fp else float("nan"),
             "recall": tp / (tp + fn) if tp + fn else float("nan"),
         }
