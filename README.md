@@ -554,7 +554,7 @@ Dokumen operasional hanya boleh diunggah oleh pengguna yang memiliki kewenangan 
 
 ## Tim Pengembang
 
-Program: Studi Independen / Final Project Berdampak
+Program: Sains Data (Studi Independen / Final Project Berdampak)
 
 Anggota Tim:
 
