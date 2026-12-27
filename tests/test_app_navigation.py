@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 import pytest
 from database import persistence
-from utils import auth
+from utils import auth, user_management
 from streamlit.testing.v1 import AppTest
 
 warnings.filterwarnings("ignore")
@@ -39,6 +39,7 @@ def isolated_database(monkeypatch):
     monkeypatch.setattr(persistence, 'inventory', lambda: [])
     monkeypatch.setattr(persistence, 'project_summary', lambda: (0, 0, 0))
     monkeypatch.setattr(auth, 'get_auth_config', lambda: {})
+    monkeypatch.setattr(user_management, 'list_managed_users', lambda: [])
     return tables
 
 
@@ -149,3 +150,22 @@ def test_unauthenticated_session_has_no_navigation():
     assert not at.exception
     assert not any((b.key or '').startswith('nav_') for b in at.sidebar.button)
     assert any(t.label == 'Password' for t in at.text_input)
+
+
+def test_settings_exposes_account_form_only_to_admin():
+    at = new_app()
+    goto(at, "Settings")
+    assert any(t.label == "Username akun baru" for t in at.text_input)
+    assert any(t.label == "Konfirmasi password akun administrator Anda" for t in at.text_input)
+
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.session_state['authenticated'] = True
+    at.session_state['current_user'] = dict(
+        user_id='test-analyst', username='test_analyst',
+        display_name='Test Analyst', role='security_analyst')
+    at.session_state['last_activity'] = time.time()
+    at.session_state['main_navigation'] = "Settings"
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not any(b.key == "nav_Settings" for b in at.sidebar.button)
+    assert not any(t.label == "Username akun baru" for t in at.text_input)

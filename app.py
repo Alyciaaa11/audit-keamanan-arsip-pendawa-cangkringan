@@ -499,5 +499,9 @@ elif selected_page == "Settings" and current_user["role"] == "security_admin":
     )
     st.info("Untuk mengubah kredensial deployment, buka Settings → Secrets pada Streamlit Community Cloud.")
 
+    from views.user_management_page import render_user_management
+    render_user_management()
+    st.divider()
+
     from views.backup_page import render_backup
     render_backup()
